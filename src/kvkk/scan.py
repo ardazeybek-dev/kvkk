@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import fnmatch
+import os
 import re
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
@@ -122,6 +123,15 @@ def _is_excluded(path: Path, patterns: Sequence[str], root: Path) -> bool:
     return False
 
 
+def _is_junction(path: Path) -> bool:
+    """Whether a folder is a Windows junction. ``os.walk`` follows those, unlike symlinks."""
+    try:
+        tag = getattr(os.lstat(path), "st_reparse_tag", 0)
+    except OSError:
+        return False
+    return tag == 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT
+
+
 def iter_files(
     root: Path,
     excludes: Sequence[str] = DEFAULT_EXCLUDES,
@@ -130,13 +140,25 @@ def iter_files(
     """Yield every scannable file under ``root``, in a stable order.
 
     A file path is yielded as-is; a directory is walked recursively with
-    ``excludes`` applied to each path component.
+    ``excludes`` applied to each path component. Links to other directories are
+    never entered: their files are found under their own path, and a link to a
+    parent directory would never end.
     """
     if root.is_file():
         yield root
         return
 
-    for path in sorted(root.rglob("*")):
+    found: list[Path] = []
+    for folder, subfolders, names in os.walk(root):
+        here = Path(folder)
+        subfolders[:] = [
+            name
+            for name in subfolders
+            if not _is_excluded(here / name, excludes, root) and not _is_junction(here / name)
+        ]
+        found.extend(here / name for name in names)
+
+    for path in sorted(found):
         if not path.is_file():
             continue
         if not follow_symlinks and path.is_symlink():

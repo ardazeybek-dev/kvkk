@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -288,3 +290,26 @@ def test_filtered_excerpt_never_prints_part_of_an_iban() -> None:
         for finding in scan_text(row, kinds=kinds):
             assert "3040" not in finding.excerpt
             assert finding.kind == "tckn"
+
+
+def test_links_to_folders_are_not_entered(tmp_path: Path) -> None:
+    write(tmp_path / "a" / "note.txt", VALID_TCKN)
+    loop = tmp_path / "a" / "loop"
+    if os.name == "nt":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(loop), str(tmp_path)], check=True)
+    else:
+        loop.symlink_to(tmp_path, target_is_directory=True)
+    try:
+        assert [p.name for p in iter_files(tmp_path)] == ["note.txt"]
+    finally:
+        loop.rmdir() if os.name == "nt" else loop.unlink()
+
+
+def test_excluded_folders_are_not_walked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(tmp_path / "node_modules" / "deep" / "x.txt", VALID_TCKN)
+    write(tmp_path / "kept.txt", VALID_TCKN)
+    visited: list[str] = []
+    real = os.scandir
+    monkeypatch.setattr(os, "scandir", lambda p: (visited.append(str(p)), real(p))[1])
+    assert [p.name for p in iter_files(tmp_path)] == ["kept.txt"]
+    assert not any("node_modules" in folder for folder in visited)
