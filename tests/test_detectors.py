@@ -44,6 +44,59 @@ def test_detects(text: str, kind: str) -> None:
     assert kind in kinds_in(text)
 
 
+@pytest.mark.parametrize(
+    "written",
+    [
+        "0532 123 45 67",
+        "0 532 123 45 67",
+        "(0532) 123 45 67",
+        "(532) 123-45-67",
+        "0 (532) 123 45 67",
+        "0(532)1234567",
+        "+90 (532) 123 45 67",
+        "+90 532 123 4567",
+        "+90-532-123-45-67",
+        "(+90) 532 123 45 67",
+        "+90 0532 123 45 67",
+        "905321234567",
+        "0532.123.45.67",
+        "0532  123 45 67",
+        "0532\u00a0123\u00a045\u00a067",
+        "(0212) 555 12 34",
+        "0 (312) 555 12 34",
+    ],
+)
+def test_phone_as_people_write_it(written: str) -> None:
+    found = detect(f"tel: {written}, acil", min_confidence=Confidence.MEDIUM)
+    assert [(m.kind, m.value) for m in found] == [("phone", written)]
+
+
+def test_brackets_around_a_whole_phone_are_not_part_of_it() -> None:
+    assert detect("Ali (0532 123 45 67) aradı")[0].value == "0532 123 45 67"
+
+
+@pytest.mark.parametrize("text", ["0.5321234567", "x = 12.5321234567", "3,2125551234"])
+def test_decimals_are_not_phones(text: str) -> None:
+    assert detect(text) == []
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "TR 33 0006 1005 1978 6457 8413 26",
+        "TR33-0006-1005-1978-6457-8413-26",
+        VALID_IBAN.replace(" ", "\u00a0"),
+    ],
+)
+def test_iban_separators(written: str) -> None:
+    assert [(m.kind, m.value) for m in detect(f"hesap {written} TL")] == [("iban", written)]
+
+
+@pytest.mark.parametrize("written", ["3782 822463 10005", VALID_CARD.replace(" ", "\u00a0")])
+def test_card_separators(written: str) -> None:
+    assert [(m.kind, m.value) for m in detect(f"kart {written} son")] == [("credit_card", written)]
+
+
 def test_iban_is_case_insensitive() -> None:
     assert kinds_in("tr330006100519786457841326") == ["iban"]
 

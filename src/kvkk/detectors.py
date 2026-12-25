@@ -41,7 +41,13 @@ __all__ = [
 _L = r"(?<![0-9])"
 _R = r"(?![0-9])"
 
-_SEP = r"[ .\-]?"
+# Text copied from web pages and spreadsheets often has non-breaking spaces.
+_SEP = r"[ \u00a0.\-]?"
+_GAP = r"[ \u00a0\-]{0,2}"
+_GROUP = r"[ \u00a0\-]?"
+
+_AREA = r"(?:5[0-9]{2}|2[1-9][0-9]|3[1-9][0-9]|4[1-9][0-9])"
+_COUNTRY = r"(?:\(\+?90\)|(?:\+|00)?90)"
 
 _CONTEXT_RADIUS = 48
 
@@ -118,11 +124,11 @@ def _is_plausible_ipv4(value: str) -> bool:
 
 
 def _phone_confidence(match: re.Match[str]) -> Confidence:
-    """An explicit country code or leading zero is what makes a phone a phone."""
+    """A country code, a leading zero or a bracketed area code makes it a phone."""
     text = match.group(0)
-    if text.startswith("+90") or text.startswith("0090"):
+    if text.startswith(("+90", "0090", "(+90)")):
         return Confidence.HIGH
-    if text.startswith("0"):
+    if text.startswith(("0", "90", "(")):
         return Confidence.MEDIUM
     return Confidence.LOW
 
@@ -161,14 +167,19 @@ DETECTORS: dict[str, Detector] = {
         Detector(
             kind="iban",
             label="IBAN",
-            pattern=re.compile(rf"\bTR[0-9]{{2}}(?:[ ]?[0-9]{{4}}){{5}}[ ]?[0-9]{{2}}{_R}", re.I),
+            pattern=re.compile(
+                rf"\bTR{_GROUP}[0-9]{{2}}(?:{_GROUP}[0-9]{{4}}){{5}}{_GROUP}[0-9]{{2}}{_R}", re.I
+            ),
             confidence=Confidence.HIGH,
-            validator=is_valid_iban,
+            validator=lambda value: is_valid_iban(re.sub(r"[\s\-]", "", value)),
         ),
         Detector(
             kind="credit_card",
             label="Payment card number",
-            pattern=re.compile(rf"{_L}[0-9]{{4}}(?:[ -]?[0-9]{{4}}){{2}}[ -]?[0-9]{{1,4}}{_R}"),
+            pattern=re.compile(
+                rf"{_L}(?:3[47][0-9]{{2}}{_GROUP}[0-9]{{6}}{_GROUP}[0-9]{{5}}"  # Amex, 4-6-5
+                rf"|[0-9]{{4}}(?:{_GROUP}[0-9]{{4}}){{2}}{_GROUP}[0-9]{{1,4}}){_R}"
+            ),
             confidence=Confidence.HIGH,
             validator=is_valid_credit_card,
         ),
@@ -186,9 +197,11 @@ DETECTORS: dict[str, Detector] = {
             kind="phone",
             label="Phone number",
             pattern=re.compile(
-                rf"{_L}(?:\+90{_SEP}|0090{_SEP}|0)?"
-                rf"(?:5[0-9]{{2}}|2[1-9][0-9]|3[1-9][0-9]|4[1-9][0-9])"
-                rf"{_SEP}[0-9]{{3}}{_SEP}[0-9]{{2}}{_SEP}[0-9]{{2}}{_R}"
+                # Not the decimals of a number such as 0.5321234567.
+                rf"{_L}(?<![0-9][.,])(?:{_COUNTRY}{_GAP})?"
+                # The area code: 532, 0532, 0 532, (532), (0532) or 0 (532).
+                rf"(?:(?:0{_GAP})?\(0?{_AREA}\)|(?:0{_GAP})?{_AREA})"
+                rf"(?:{_GAP}|\.)[0-9]{{3}}{_SEP}[0-9]{{2}}{_SEP}[0-9]{{2}}{_R}"
             ),
             grader=_phone_confidence,
         ),

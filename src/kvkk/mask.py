@@ -63,9 +63,12 @@ def _digest(kind: str, value: str, salt: str) -> bytes:
     """Keyed digest of a value, normalised so formatting does not matter.
 
     ``TR33 0006 …`` and ``TR330006…`` are the same account, so they have to
-    produce the same token.
+    produce the same token. So are ``0532 …``, ``(0532) …`` and ``+90 532 …``.
     """
-    normalised = re.sub(r"[\s.\-]", "", value).upper()
+    if kind == "phone":
+        normalised = re.sub(r"[^0-9]", "", value)[-10:]
+    else:
+        normalised = re.sub(r"[\s.\-]", "", value).upper()
     message = f"{kind}:{normalised}".encode()
     return hmac.new(salt.encode(), message, hashlib.sha256).digest()
 

@@ -192,3 +192,9 @@ def test_mask_text_respects_min_confidence() -> None:
 
 def test_generated_salts_differ() -> None:
     assert generate_salt() != generate_salt()
+
+
+def test_one_phone_gets_one_token_however_it_is_written() -> None:
+    written = ["0532 123 45 67", "(0532) 123 45 67", "+90 532 123 45 67", "5321234567"]
+    for strategy in (Strategy.HASH, Strategy.FAKE):
+        assert len({mask_text(w, strategy, salt="s")[0] for w in written}) == 1
