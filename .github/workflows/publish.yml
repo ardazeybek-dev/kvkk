@@ -55,4 +55,8 @@ jobs:
           name: dist
           path: dist/
 
+      # A tag and its GitHub release both start this workflow: the second run
+      # finds the files already uploaded and must not fail.
       - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
