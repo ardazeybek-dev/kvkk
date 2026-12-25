@@ -11,6 +11,7 @@ which is what makes it usable as a pre-commit hook or a CI gate.
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -19,6 +20,7 @@ import typer
 
 from . import __version__
 from .detectors import DETECTORS, detect, label_for
+from .encoding import BinaryFileError, decode, encode
 from .mask import Strategy, generate_salt, mask_text
 from .models import Confidence, ScanResult
 from .report import (
@@ -143,6 +145,7 @@ def scan(
         combined.findings.extend(result.findings)
         combined.files_scanned += result.files_scanned
         combined.files_skipped += result.files_skipped
+        combined.files_binary += result.files_binary
         combined.bytes_scanned += result.bytes_scanned
 
     if html_out:
@@ -199,9 +202,18 @@ def mask(
         typer.secho(f"no such file: {file}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=2)
 
-    source = (
-        file.read_text(encoding="utf-8", errors="replace") if file is not None else sys.stdin.read()
-    )
+    # Bytes in, bytes out: the encoding and the line endings stay as they were.
+    data = file.read_bytes() if file is not None else sys.stdin.buffer.read()
+    try:
+        source, encoding = decode(data)
+    except BinaryFileError:
+        name = file if file is not None else "stdin"
+        typer.secho(
+            f"{name} is not a text file. Export it as CSV or text first.",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=2) from None
 
     masked, matches = mask_text(
         source,
@@ -212,11 +224,14 @@ def mask(
     )
 
     if in_place:
-        _write_atomic(file, masked)
+        _write_atomic(file, encode(masked, encoding))
     elif output:
-        output.write_text(masked, encoding="utf-8")
+        output.write_bytes(encode(masked, encoding))
+    elif sys.stdout.isatty():
+        sys.stdout.write(masked.encode("utf-8", "replace").decode("utf-8"))
     else:
-        sys.stdout.write(masked)
+        sys.stdout.buffer.write(encode(masked, encoding))
+        sys.stdout.buffer.flush()
 
     if not quiet and (in_place or output):
         counts: dict[str, int] = {}
@@ -230,7 +245,7 @@ def mask(
         )
 
 
-def _write_atomic(path: Path, content: str) -> None:
+def _write_atomic(path: Path, content: bytes) -> None:
     """Write via a temporary file in the same directory, then replace.
 
     An interrupted in-place mask must not leave a half-masked file behind: the
@@ -238,8 +253,9 @@ def _write_atomic(path: Path, content: str) -> None:
     """
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, suffix=".kvkk-tmp")
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+        with os.fdopen(descriptor, "wb") as handle:
             handle.write(content)
+        shutil.copymode(path, temporary)
         os.replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
@@ -284,6 +300,10 @@ def kinds() -> None:
 
 def main() -> None:
     """Console-script entry point."""
+    # Redirected output on Windows is cp1254 by default, which cannot hold "×".
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure") and not stream.isatty():
+            stream.reconfigure(encoding="utf-8")
     app()
 
 

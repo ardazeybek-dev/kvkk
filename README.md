@@ -222,7 +222,10 @@ Being honest about the edges is part of the tool:
   switched off. Structured identifiers only.
 - **A checksum is not a person.** `10000000146` is a *valid* TCKN; it is not
   necessarily anyone's. Findings are evidence to review, not proof of a breach.
-- **It does not read binaries, images or PDFs.** No OCR, no archive extraction.
+- **It does not read binaries, images, Excel files or PDFs.** No OCR, no archive
+  extraction. The report counts them as not read instead of calling them clean, and
+  `mask` refuses them. Text can be UTF-8, UTF-16 or cp1254; `mask` keeps the encoding
+  and the line endings.
 - **It is not legal advice.** It tells you where the data is. What you are
   obliged to do about it is a question for a lawyer.
 

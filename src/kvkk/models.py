@@ -76,6 +76,8 @@ class ScanResult:
     files_scanned: int = 0
     files_skipped: int = 0
     bytes_scanned: int = 0
+    #: Images, PDFs, Excel files. Nobody has looked inside them.
+    files_binary: int = 0
 
     def __len__(self) -> int:
         return len(self.findings)

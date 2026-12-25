@@ -25,6 +25,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
 from .detectors import detect
+from .encoding import BinaryFileError, file_encoding
 from .mask import Strategy, mask_value
 from .models import Confidence, Finding, Match, ScanResult
 
@@ -67,7 +68,6 @@ DEFAULT_EXCLUDES: tuple[str, ...] = (
 #: A file of glob patterns, one per line, read from the root of the scan.
 IGNORE_FILENAME = ".kvkkignore"
 
-_BINARY_PROBE_BYTES = 8192
 _EXCERPT_RADIUS = 40
 
 # ``kvkk: ignore`` skips the line it appears on; ``kvkk: ignore-file`` skips the
@@ -99,15 +99,6 @@ def load_ignore_patterns(root: Path) -> list[str]:
         if stripped and not stripped.startswith("#"):
             patterns.append(stripped.rstrip("/"))
     return patterns
-
-
-def _is_binary(path: Path) -> bool:
-    """Treat a file as binary when its first block contains a NUL byte."""
-    try:
-        with path.open("rb") as handle:
-            return b"\x00" in handle.read(_BINARY_PROBE_BYTES)
-    except OSError:
-        return True
 
 
 def _is_excluded(path: Path, patterns: Sequence[str], root: Path) -> bool:
@@ -288,15 +279,29 @@ def scan_file(
 ) -> list[Finding]:
     """Scan one file, streaming it a line at a time.
 
-    Binary files yield nothing. Undecodable bytes are replaced rather than
-    raising, because a log file with one bad byte is still worth scanning.
+    UTF-8, UTF-16 and cp1254 files are read as what they are. Binary files
+    yield nothing. Undecodable bytes are replaced rather than raising, because
+    a log file with one bad byte is still worth scanning.
     """
-    if _is_binary(path):
+    try:
+        return _scan_text_file(path, kinds, min_confidence, display_path)
+    except BinaryFileError:
         return []
 
+
+def _scan_text_file(
+    path: Path,
+    kinds: Sequence[str] | None,
+    min_confidence: Confidence,
+    display_path: str | None,
+) -> list[Finding]:
+    """:func:`scan_file`, but a binary file raises instead of looking clean."""
+    encoding = file_encoding(path)
     name = display_path if display_path is not None else str(path)
 
-    with path.open("r", encoding="utf-8", errors="replace") as handle:
+    with path.open("r", encoding=encoding, errors="replace") as handle:
+        if handle.read(1) != "\ufeff":
+            handle.seek(0)
         stripped = (line.rstrip("\n").rstrip("\r") for line in handle)
         return _scan_lines(stripped, name, kinds, min_confidence)
 
@@ -313,7 +318,8 @@ def scan_path(
 
     Unreadable files are counted as skipped rather than aborting the run: a
     scan that dies halfway through a directory is worse than one that reports
-    what it could not open.
+    what it could not open. Binary files are counted on their own, because
+    nobody has looked inside them.
 
     Patterns from ``.kvkkignore`` at the root are added to ``excludes`` unless
     ``use_ignore_file`` is off.
@@ -332,12 +338,10 @@ def scan_path(
             display = str(path)
 
         try:
-            findings = scan_file(
-                path,
-                kinds=kinds,
-                min_confidence=min_confidence,
-                display_path=display,
-            )
+            findings = _scan_text_file(path, kinds, min_confidence, display)
+        except BinaryFileError:
+            result.files_binary += 1
+            continue
         except OSError:
             result.files_skipped += 1
             continue

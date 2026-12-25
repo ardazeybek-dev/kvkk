@@ -70,8 +70,9 @@ def render_terminal(result: ScanResult, colour: bool | None = None, limit: int =
     use_colour = supports_colour() if colour is None else colour
 
     if not result.findings:
-        scanned = f"{result.files_scanned} {_plural(result.files_scanned, 'file')}"
-        return _paint(f"Clean — no personal data found in {scanned}.", _BOLD, use_colour)
+        lines = [_paint(_verdict_without_findings(result), _BOLD, use_colour)]
+        lines += [_paint(f"  {note}", _DIM, use_colour) for note in _unread_notes(result)]
+        return "\n".join(lines)
 
     lines: list[str] = []
 
@@ -90,6 +91,26 @@ def render_terminal(result: ScanResult, colour: bool | None = None, limit: int =
 
     lines.extend(_summary_lines(result, use_colour))
     return "\n".join(lines)
+
+
+def _verdict_without_findings(result: ScanResult) -> str:
+    """Only files that were read can be called clean."""
+    if not result.files_scanned and (result.files_binary or result.files_skipped):
+        return "Nothing was scanned."
+    scanned = f"{result.files_scanned} {_plural(result.files_scanned, 'file')}"
+    return f"Clean — no personal data found in {scanned}."
+
+
+def _unread_notes(result: ScanResult) -> list[str]:
+    notes = []
+    if result.files_binary:
+        notes.append(
+            f"{result.files_binary} binary {_plural(result.files_binary, 'file')} not read "
+            "(Excel, PDF, images, archives)"
+        )
+    if result.files_skipped:
+        notes.append(f"{result.files_skipped} unreadable, skipped")
+    return notes
 
 
 def _format_finding(finding: Finding, colour: bool) -> str:
@@ -124,8 +145,7 @@ def _summary_lines(result: ScanResult, colour: bool) -> list[str]:
         _paint(f"  {kinds}", _DIM, colour),
     ]
 
-    if result.files_skipped:
-        lines.append(_paint(f"  {result.files_skipped} unreadable, skipped", _DIM, colour))
+    lines += [_paint(f"  {note}", _DIM, colour) for note in _unread_notes(result)]
 
     return lines
 
@@ -142,6 +162,7 @@ def render_json(result: ScanResult, indent: int = 2) -> str:
             "findings": len(result.findings),
             "files_scanned": result.files_scanned,
             "files_skipped": result.files_skipped,
+            "files_binary": result.files_binary,
             "files_affected": len(result.by_file()),
             "bytes_scanned": result.bytes_scanned,
             "by_kind": result.by_kind(),
@@ -256,14 +277,13 @@ def _esc(value: object) -> str:
 
 def render_html(result: ScanResult, title: str = "KVKK scan report", subtitle: str = "") -> str:
     """A single self-contained HTML file: no network, no assets, no scripts."""
+    unread = "".join(f"<p>{_esc(note)}</p>" for note in _unread_notes(result))
     if not result.findings:
         body = (
-            '<div class="clean"><h2>Clean</h2>'
-            f"<p>No personal data found in {result.files_scanned} "
-            f"{_plural(result.files_scanned, 'file')}.</p></div>"
+            f'<div class="clean"><h2>{_esc(_verdict_without_findings(result))}</h2>{unread}</div>'
         )
     else:
-        body = _html_cards(result) + _html_files(result)
+        body = _html_cards(result) + unread + _html_files(result)
 
     note = _esc(subtitle) if subtitle else "Every value below is already masked."
 
