@@ -178,13 +178,18 @@ DETECTORS: dict[str, Detector] = {
             kind="credit_card",
             label="Payment card number",
             pattern=re.compile(
-                rf"{_L}(?:3[47][0-9]{{2}}{_GROUP}[0-9]{{6}}{_GROUP}[0-9]{{5}}"  # Amex, 4-6-5
+                # Not the decimals of 0.4111111111111111. The first digits have to be a
+                # card's: one in ten timestamps and barcodes passes the checksum.
+                rf"{_L}(?<![0-9]\.)"
+                rf"(?:3[47][0-9]{{2}}{_GROUP}[0-9]{{6}}{_GROUP}[0-9]{{5}}"  # Amex, 4-6-5
                 # Diners, 4-6-4
                 rf"|3(?:0[0-5]|[689][0-9])[0-9]{_GROUP}[0-9]{{6}}{_GROUP}[0-9]{{4}}"
-                # Maestro and UnionPay go up to 19 digits. Only with their own first
-                # digits: one in ten long record numbers passes the checksum.
+                # Maestro and UnionPay go up to 19 digits.
                 rf"|(?:5[0678]|6[0-9])[0-9]{{15,17}}"
-                rf"|[0-9]{{4}}(?:{_GROUP}[0-9]{{4}}){{2}}{_GROUP}[0-9]{{1,4}}){_R}"
+                # Old Visa cards have 13 digits.
+                rf"|4[0-9]{{3}}(?:{_GROUP}[0-9]{{4}}){{2}}{_GROUP}[0-9]"
+                # Mastercard starts with 22-27 or 5, Troy with 9792.
+                rf"|(?:(?:2[2-7]|[3-6][0-9])[0-9]{{2}}|9792)(?:{_GROUP}[0-9]{{4}}){{3}}){_R}"
             ),
             confidence=Confidence.HIGH,
             validator=is_valid_credit_card,
@@ -203,8 +208,12 @@ DETECTORS: dict[str, Detector] = {
             kind="phone",
             label="Phone number",
             pattern=re.compile(
-                # Not the decimals of a number such as 0.5321234567.
-                rf"{_L}(?<![0-9][.,])(?:{_COUNTRY}{_GAP})?"
+                # Not the decimals of a number such as 0.5321234567. A comma after a
+                # digit may also separate the columns of a CSV file, so it only counts
+                # as a decimal comma before a bare landline or after a lone zero.
+                rf"{_L}(?<![0-9]\.)"
+                rf"(?:(?<![0-9],)|(?=[0+(]|90|[0-9]{{3}}[ \-])|(?<!^0,)(?<![^0-9]0,)(?=5))"
+                rf"(?:{_COUNTRY}{_GAP})?"
                 # The area code: 532, 0532, 0 532, (532), (0532) or 0 (532).
                 rf"(?:(?:0{_GAP})?\(0?{_AREA}\)|(?:0{_GAP})?{_AREA})"
                 rf"(?:{_GAP}|\.)[0-9]{{3}}{_SEP}[0-9]{{2}}{_SEP}[0-9]{{2}}{_R}"
