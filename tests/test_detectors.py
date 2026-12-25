@@ -6,6 +6,8 @@ leave it switched on, and they switch it off when it shouts at order numbers.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from kvkk import Confidence, detect, is_valid_credit_card, is_valid_vkn
@@ -281,3 +283,27 @@ def test_long_record_numbers_are_not_cards() -> None:
 
 def test_touching_matches_are_both_kept() -> None:
     assert kinds_in("ali@ornek.com,10.0.0.255") == ["email", "ip"]
+
+
+@pytest.mark.parametrize("unit", ["a.", "5-", "a_b-", "1%", "a.b+"])
+def test_long_lines_of_email_characters_are_fast(unit):
+    # Every separator used to restart the search to the end of the line, which
+    # took minutes for a few hundred kilobytes.
+    line = unit * (200_000 // len(unit))
+    started = time.perf_counter()
+    assert not [m for m in detect(line) if m.kind == "email"]
+    assert time.perf_counter() - started < 5
+
+
+def test_email_with_the_longest_allowed_name():
+    name = "a" * 64
+    assert [m.value for m in detect(f"<{name}@example.com>")] == [f"{name}@example.com"]
+    assert [m.value for m in detect("id=-ali.veli@example.com.")] == ["ali.veli@example.com"]
+
+
+def test_a_line_full_of_findings_is_fast():
+    # An export written as one long line.
+    row = f"{VALID_TCKN} {VALID_IBAN} ali@ornek.com "
+    started = time.perf_counter()
+    assert len(detect(row * 8_000)) == 24_000
+    assert time.perf_counter() - started < 10

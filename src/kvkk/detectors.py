@@ -20,6 +20,7 @@ Three rules keep the noise down:
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
@@ -213,7 +214,8 @@ DETECTORS: dict[str, Detector] = {
         Detector(
             kind="email",
             label="E-mail address",
-            pattern=re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+            # The limit is the standard's, and it keeps long lines without an @ fast.
+            pattern=re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
             confidence=Confidence.MEDIUM,
         ),
         Detector(
@@ -270,13 +272,18 @@ def _resolve_overlaps(matches: list[Match]) -> list[Match]:
         key=lambda m: (-_CONFIDENCE_RANK[m.confidence], -m.length, m.start),
     )
 
+    # What is kept never overlaps, so in position order only the last one that
+    # starts before the candidate ends can touch it.
     kept: list[Match] = []
+    starts: list[int] = []
     for candidate in ordered:
-        if any(candidate.start < k.end and k.start < candidate.end for k in kept):
+        at = bisect_left(starts, candidate.end)
+        if at and kept[at - 1].end > candidate.start:
             continue
-        kept.append(candidate)
+        starts.insert(at, candidate.start)
+        kept.insert(at, candidate)
 
-    return sorted(kept, key=lambda m: m.start)
+    return kept
 
 
 def detect(
