@@ -19,6 +19,7 @@ Three rules keep the noise down:
 
 from __future__ import annotations
 
+import io
 import re
 from bisect import bisect_left
 from collections.abc import Callable, Iterable, Sequence
@@ -202,7 +203,14 @@ DETECTORS: dict[str, Detector] = {
             validator=is_valid_vkn,
             # One in ten random ten-digit numbers passes the checksum, so the
             # surrounding text has to agree that this is a tax ID at all.
-            context=re.compile(r"vkn|vergi\s*(kimlik|no|numara)|tax\s*(id|no)", re.I),
+            # Column names join the words (vergi_no, tax_id), and invoices often name
+            # only the tax office: "Kadıköy V.D. 1234567890".
+            context=re.compile(
+                r"vkn|v\.\s?k\.\s?n|vergi[\s_\-]*(?:kimlik|no|numara|daire)"
+                r"|(?<!syn)tax[\s_\-]*(?:payer|id|no|num)"
+                r"|(?-i:\bV\.\s?D\b|\bVD\b)",
+                re.I,
+            ),
         ),
         Detector(
             kind="phone",
@@ -269,6 +277,64 @@ def _has_context(text: str, match: re.Match[str], pattern: re.Pattern[str]) -> b
     return pattern.search(text[start:end]) is not None
 
 
+@dataclass(frozen=True, slots=True)
+class TableHeader:
+    """The heading row of a CSV file: which columns hold tax IDs."""
+
+    delimiter: str
+    columns: frozenset[int]
+
+
+# The heading is far from most rows, but nothing beyond this is worth counting.
+_MAX_ROW_PREFIX = 20_000
+
+
+def _column_at(prefix: str, delimiter: str) -> int:
+    """How many cells end in ``prefix``. A delimiter inside quotes ends none."""
+    return sum(part.count(delimiter) for part in prefix.split('"')[::2])
+
+
+def table_header(line: str) -> TableHeader | None:
+    """Read ``line`` as the heading row of a table, if it names a tax ID column."""
+    pattern = DETECTORS["vkn"].context
+    if pattern is None or not pattern.search(line) or re.search(r"[0-9]{4}", line):
+        return None
+    delimiter = max(";,\t|", key=line.count)
+    if delimiter not in line:
+        return None
+    columns = {
+        _column_at(line[: found.start()], delimiter)
+        for found in re.finditer(rf"[^{re.escape(delimiter)}]+", line)
+        if pattern.search(found.group(0))
+    }
+    return TableHeader(delimiter, frozenset(columns))
+
+
+def first_row(lines: Iterable[str]) -> str:
+    """The first line with something in it, past the ``sep=;`` line Excel writes."""
+    for line in lines:
+        if line.strip() and not line.lower().startswith("sep="):
+            return line
+    return ""
+
+
+def _in_named_column(text: str, match: re.Match[str], header: TableHeader) -> bool:
+    """Whether the match fills a whole cell under a tax ID heading."""
+    earliest = max(0, match.start() - _MAX_ROW_PREFIX)
+    newline = text.rfind("\n", earliest, match.start())
+    if newline < 0 and earliest:
+        return False
+    line_start = newline + 1
+    before = text[line_start : match.start()]
+    after = text[match.end() : match.end() + 8].split("\n")[0].lstrip(' "\r')
+    opened = before.rstrip(' "')
+    if opened and not opened.endswith(header.delimiter):
+        return False
+    if after and not after.startswith(header.delimiter):
+        return False
+    return _column_at(before, header.delimiter) in header.columns
+
+
 def _resolve_overlaps(matches: list[Match]) -> list[Match]:
     """Keep the strongest reading when two detectors claim the same characters.
 
@@ -312,6 +378,18 @@ def detect(
     >>> detect("sipariş no 12345678901")  # fails the checksum
     []
     """
+    # Most rows of a CSV file are too far from the heading to see it nearby.
+    header = table_header(first_row(io.StringIO(text))) if "\n" in text else None
+    return detect_in_table(text, header, kinds, min_confidence)
+
+
+def detect_in_table(
+    text: str,
+    header: TableHeader | None,
+    kinds: Sequence[str] | None = None,
+    min_confidence: Confidence = Confidence.LOW,
+) -> list[Match]:
+    """:func:`detect` for rows whose heading was read earlier."""
     selected = {detector.kind for detector in _select(kinds)}
     threshold = _CONFIDENCE_RANK[min_confidence]
 
@@ -322,7 +400,11 @@ def detect(
 
             if detector.validator and not detector.validator(value):
                 continue
-            if detector.context and not _has_context(text, raw, detector.context):
+            if (
+                detector.context
+                and not _has_context(text, raw, detector.context)
+                and not (header and _in_named_column(text, raw, header))
+            ):
                 continue
 
             matches.append(

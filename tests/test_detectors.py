@@ -150,6 +150,37 @@ def test_bad_card_checksum_is_rejected() -> None:
     assert "credit_card" not in kinds_in("kart 4111 1111 1111 1112")
 
 
+@pytest.mark.parametrize(
+    "label",
+    [
+        "vergi_no",
+        "vergi-no",
+        "vergi_kimlik_no",
+        "VERGİ NUMARASI",
+        "Vergi Dairesi / No",
+        "Vergi Dairesi: Kadıköy",
+        "Kadıköy V.D.",
+        "Kadıköy VD",
+        "V.K.N.",
+        "tax_id",
+        "taxNumber",
+        "tax number",
+        "customer_tax_no",
+    ],
+)
+def test_vkn_labels_in_columns_and_invoices(label: str) -> None:
+    # The second number is also a landline, so it used to be reported as a phone.
+    assert kinds_in(f"{label}: 1234567890") == ["vkn"]
+    assert kinds_in(f"{label}: 4540536920") == ["vkn"]
+
+
+@pytest.mark.parametrize(
+    "label", ["syntax_no", "GEN_VD", "Ahmet vd.", "vergili fiyat", "dvd", "tax"]
+)
+def test_words_that_only_look_like_a_tax_label(label: str) -> None:
+    assert "vkn" not in kinds_in(f"{label}: 1234567890")
+
+
 def test_vkn_needs_supporting_context() -> None:
     # This number passes the VKN checksum but nothing says it is a tax ID.
     assert is_valid_vkn("1234567890")

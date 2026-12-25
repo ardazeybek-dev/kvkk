@@ -73,7 +73,7 @@ Turkish national ID (TCKN)  [high]  10000000146
 **Ambiguous shapes need context.** A tax ID has a single check digit, so about
 one in ten arbitrary ten-digit numbers passes it. `vkn` is therefore only
 reported when a nearby word — `VKN`, `vergi no`, `tax id` — agrees with the
-reading.
+reading. In a CSV file the column heading counts for every row below it.
 
 **Everything else is graded, not dropped.** `+90 532 …` is strong evidence;
 seven loose digits are not. Both are reported, at different confidence levels,

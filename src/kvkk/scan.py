@@ -25,7 +25,7 @@ import re
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
-from .detectors import detect
+from .detectors import TableHeader, detect_in_table, first_row, table_header
 from .encoding import BinaryFileError, file_encoding
 from .mask import Strategy, mask_value
 from .models import Confidence, Finding, Match, ScanResult
@@ -235,18 +235,23 @@ def _scan_lines(
 ) -> list[Finding]:
     """Scan an iterable of lines, honouring the inline ignore markers."""
     findings: list[Finding] = []
+    header: TableHeader | None = None
+    heading_seen = False
 
     for number, line in enumerate(lines, start=1):
         if number <= _IGNORE_HEADER_LINES and _IGNORE_FILE_MARKER.search(line):
             return []
+        if not heading_seen and first_row([line]):
+            heading_seen = True
+            header = table_header(line)
         if _IGNORE_LINE_MARKER.search(line):
             continue
 
-        reported = detect(line, kinds=kinds, min_confidence=min_confidence)
+        reported = detect_in_table(line, header, kinds, min_confidence)
         if not reported:
             continue
 
-        maskable = _maskable_for(line, reported, kinds, min_confidence)
+        maskable = _maskable_for(line, reported, header, kinds, min_confidence)
         findings.extend(_findings_for(path, number, line, reported, maskable))
 
     return findings
@@ -255,6 +260,7 @@ def _scan_lines(
 def _maskable_for(
     line: str,
     reported: Sequence[Match],
+    header: TableHeader | None,
     kinds: Sequence[str] | None,
     min_confidence: Confidence,
 ) -> list[Match]:
@@ -267,7 +273,7 @@ def _maskable_for(
     if kinds is None and min_confidence is Confidence.LOW:
         return list(reported)
 
-    return detect(line)
+    return detect_in_table(line, header)
 
 
 def _findings_for(
