@@ -6,6 +6,7 @@ leave it switched on, and they switch it off when it shouts at order numbers.
 
 from __future__ import annotations
 
+import re
 import time
 
 import pytest
@@ -77,7 +78,9 @@ def test_brackets_around_a_whole_phone_are_not_part_of_it() -> None:
     assert detect("Ali (0532 123 45 67) aradı")[0].value == "0532 123 45 67"
 
 
-@pytest.mark.parametrize("text", ["0.5321234567", "x = 12.5321234567", "3,2125551234"])
+@pytest.mark.parametrize(
+    "text", ["0.5321234567", "x = 12.5321234567", "3,2125551234", "0,5321234567", "x=0,5321234567"]
+)
 def test_decimals_are_not_phones(text: str) -> None:
     assert detect(text) == []
 
@@ -279,6 +282,32 @@ def test_long_record_numbers_are_not_cards() -> None:
     # Passes the card checksum, but no card starts with these digits.
     assert is_valid_credit_card("1234567890123456785")
     assert detect("order 1234567890123456785") == []
+
+
+@pytest.mark.parametrize("phone", ["5321234567", "05321234567", "905321234567", "212 555 12 34"])
+def test_phone_after_a_number_in_a_csv_row(phone: str) -> None:
+    assert [m.value for m in detect(f"12,{phone},Ali")] == [phone]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ts=1766650000008",  # milliseconds
+        "barkod 8690000000000",
+        "20261225071343_Migration",
+        "score 0.4111111111111111",
+    ],
+)
+def test_other_numbers_that_pass_the_card_checksum(text: str) -> None:
+    number = max(re.findall("[0-9]+", text), key=len)
+    assert is_valid_credit_card(number)
+    assert detect(text) == []
+
+
+@pytest.mark.parametrize("number", ["9792 0000 0000 0003", "2221 0000 0000 0009"])
+def test_troy_and_new_mastercard_numbers(number: str) -> None:
+    assert is_valid_credit_card(number)
+    assert [m.kind for m in detect(f"kart {number}")] == ["credit_card"]
 
 
 def test_touching_matches_are_both_kept() -> None:
