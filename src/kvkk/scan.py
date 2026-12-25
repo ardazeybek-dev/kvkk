@@ -254,14 +254,7 @@ def _maskable_for(
     if kinds is None and min_confidence is Confidence.LOW:
         return list(reported)
 
-    combined = list(reported)
-    combined.extend(
-        match
-        for match in detect(line)
-        if not any(match.start < t.end and t.start < match.end for t in reported)
-    )
-    combined.sort(key=lambda match: match.start)
-    return combined
+    return detect(line)
 
 
 def _findings_for(

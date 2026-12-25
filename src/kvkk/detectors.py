@@ -178,6 +178,11 @@ DETECTORS: dict[str, Detector] = {
             label="Payment card number",
             pattern=re.compile(
                 rf"{_L}(?:3[47][0-9]{{2}}{_GROUP}[0-9]{{6}}{_GROUP}[0-9]{{5}}"  # Amex, 4-6-5
+                # Diners, 4-6-4
+                rf"|3(?:0[0-5]|[689][0-9])[0-9]{_GROUP}[0-9]{{6}}{_GROUP}[0-9]{{4}}"
+                # Maestro and UnionPay go up to 19 digits. Only with their own first
+                # digits: one in ten long record numbers passes the checksum.
+                rf"|(?:5[0678]|6[0-9])[0-9]{{15,17}}"
                 rf"|[0-9]{{4}}(?:{_GROUP}[0-9]{{4}}){{2}}{_GROUP}[0-9]{{1,4}}){_R}"
             ),
             confidence=Confidence.HIGH,
@@ -281,19 +286,21 @@ def detect(
 ) -> list[Match]:
     """Find every piece of personal data in ``text``, ordered by position.
 
-    ``kinds`` restricts the scan to the named detectors; ``min_confidence``
-    drops weaker readings.
+    ``kinds`` keeps only the named detectors' matches; ``min_confidence``
+    drops weaker readings. Both narrow the finished result, so asking for less
+    never turns up a reading the full scan rejects, such as a card number made
+    of digits from the middle of an IBAN.
 
     >>> [m.kind for m in detect("TCKN: 10000000146")]
     ['tckn']
     >>> detect("sipariş no 12345678901")  # fails the checksum
     []
     """
-    selected = _select(kinds)
+    selected = {detector.kind for detector in _select(kinds)}
     threshold = _CONFIDENCE_RANK[min_confidence]
 
     matches: list[Match] = []
-    for detector in selected:
+    for detector in DETECTORS.values():
         for raw in detector.pattern.finditer(text):
             value = raw.group(0)
 
@@ -302,21 +309,21 @@ def detect(
             if detector.context and not _has_context(text, raw, detector.context):
                 continue
 
-            confidence = detector.grade(raw)
-            if _CONFIDENCE_RANK[confidence] < threshold:
-                continue
-
             matches.append(
                 Match(
                     kind=detector.kind,
                     value=value,
                     start=raw.start(),
                     end=raw.end(),
-                    confidence=confidence,
+                    confidence=detector.grade(raw),
                 )
             )
 
-    return _resolve_overlaps(matches)
+    return [
+        match
+        for match in _resolve_overlaps(matches)
+        if match.kind in selected and _CONFIDENCE_RANK[match.confidence] >= threshold
+    ]
 
 
 def _select(kinds: Iterable[str] | None) -> list[Detector]:

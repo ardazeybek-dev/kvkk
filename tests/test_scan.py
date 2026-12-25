@@ -280,3 +280,11 @@ def test_missing_ignore_file_is_not_an_error(tmp_path: Path) -> None:
 def test_by_kind_is_sorted_by_frequency(tmp_path: Path) -> None:
     write(tmp_path / "a.log", "a@x.com\nb@x.com\n" + VALID_TCKN)
     assert list(scan_path(tmp_path).by_kind()) == ["email", "tckn"]
+
+
+def test_filtered_excerpt_never_prints_part_of_an_iban() -> None:
+    row = "10000000146;TR09 0466 1009 9069 5848 3040 11"
+    for kinds in (["credit_card"], ["tckn"], ["tckn", "credit_card"]):
+        for finding in scan_text(row, kinds=kinds):
+            assert "3040" not in finding.excerpt
+            assert finding.kind == "tckn"

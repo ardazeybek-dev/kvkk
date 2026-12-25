@@ -254,3 +254,30 @@ def test_vkn_rejects_wrong_shapes(value: str) -> None:
 )
 def test_luhn(value: str, expected: bool) -> None:
     assert is_valid_credit_card(value) is expected
+
+
+# Digits 5 to 20 of this valid IBAN also pass the card checksum.
+IBAN_WITH_A_CARD_INSIDE = "TR09 0466 1009 9069 5848 3040 11"
+
+
+def test_narrowing_the_kinds_does_not_invent_a_match() -> None:
+    assert kinds_in(IBAN_WITH_A_CARD_INSIDE) == ["iban"]
+    assert kinds_in(IBAN_WITH_A_CARD_INSIDE, kinds=["credit_card"]) == []
+
+
+@pytest.mark.parametrize(
+    "number",
+    ["4222222222222", "3056 930902 5904", "6304000000000000000", "6205500000000000004"],
+)
+def test_card_numbers_that_are_not_sixteen_digits(number: str) -> None:
+    assert [m.value for m in detect(f"kart {number} 12/28")] == [number]
+
+
+def test_long_record_numbers_are_not_cards() -> None:
+    # Passes the card checksum, but no card starts with these digits.
+    assert is_valid_credit_card("1234567890123456785")
+    assert detect("order 1234567890123456785") == []
+
+
+def test_touching_matches_are_both_kept() -> None:
+    assert kinds_in("ali@ornek.com,10.0.0.255") == ["email", "ip"]
